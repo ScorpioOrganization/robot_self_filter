@@ -408,7 +408,7 @@ bool ConvexMesh::containsPoint(const tf2::Vector3 &p, bool) const
 {
   if (!m_boundingBox.containsPoint(p)) return false;
   tf2::Vector3 ip = m_iPose * p;
-  ip = m_meshCenter + (ip - m_meshCenter); // uniform scale/padding can be applied if desired
+  //ip = m_meshCenter + (ip - m_meshCenter); // uniform scale/padding can be applied if desired xd?
   return isPointInsidePlanes(ip);
 }
 bool ConvexMesh::intersectsRay(const tf2::Vector3 &origin,
@@ -587,6 +587,7 @@ void ConvexMesh::useDimensions(const shapes::Shape *shape)
   }
   hl.ReleaseResult(hr);
   delete[] vertices;
+  updateScaledData();
 }
 void ConvexMesh::updateInternalData()
 {
@@ -624,6 +625,67 @@ void ConvexMesh::updateInternalData()
 
     m_scaledVertices[i] = scaled_vert;
   }
+}
+void ConvexMesh::updateScaledData()
+{
+  const tf2::Vector3 &b = m_boxOffset;
+  const tf2::Vector3 &s = m_scale;
+  const tf2::Vector3 &p = m_padding;
+
+  m_scaledVertices.resize(m_vertices.size());
+  for (size_t i = 0; i < m_vertices.size(); i++)
+  {
+    tf2::Vector3 r = m_vertices[i] - b;
+    m_scaledVertices[i] = b + tf2::Vector3(r.x() * s.x(), r.y() * s.y(), r.z() * s.z());
+  }
+  tf2::Vector3 rc = m_meshCenter - b;
+  m_scaledCenter = b + tf2::Vector3(rc.x() * s.x(), rc.y() * s.y(), rc.z() * s.z());
+  const tf2::Vector3 &c = m_scaledCenter;
+
+  const size_t nt = m_triangles.size() / 3;
+  m_planes.resize(nt);
+  for (size_t i = 0; i < nt; i++)
+  {
+    const tf2::Vector3 &v0 = m_scaledVertices[m_triangles[3*i]];
+    const tf2::Vector3 &v1 = m_scaledVertices[m_triangles[3*i + 1]];
+    const tf2::Vector3 &v2 = m_scaledVertices[m_triangles[3*i + 2]];
+
+    tf2::Vector3 n = (v1 - v0).cross(v2 - v0);
+    double len = n.length();
+    if (len < 1e-12)
+    {
+      m_planes[i] << 0.0, 0.0, 0.0, -1.0;
+      continue;
+    }
+    n /= len;
+    if (n.dot(c - v0) > 0.0) 
+    {
+      n = -n;
+    }
+    double d = -n.dot(v0) - (std::fabs(n.x()) * p.x() + std::fabs(n.y()) * p.y() + std::fabs(n.z()) * p.z());
+    m_planes[i] << n.x(), n.y(), n.z(),d;
+  }
+
+  m_boundingBox.setScale(s.x(), s.y(), s.z());
+  m_boundingBox.setPadding(p.x(), p.y(), p.z());
+
+  double r2 = 0.0;
+  for (const auto &v : m_scaledVertices)
+  {
+    r2 = std::max(r2, (v - c).length2());
+  }
+  m_scaled_radiusB = std::sqrt(r2) + p.length();
+}
+void ConvexMesh::updateInternalData()
+{
+  tf2::Transform pose = m_pose;
+  pose.setOrigin(m_pose * m_boxOffset);
+  m_boundingBox.setPose(pose);
+
+  m_iPose = m_pose.inverse();
+  m_center = m_pose * m_scaledCenter;
+  m_radiusB = m_scaled_radiusB;
+  m_radiusBSqr = m_radiusB * m_radiusB;
 }
 bool ConvexMesh::isPointInsidePlanes(const tf2::Vector3 &point) const
 {

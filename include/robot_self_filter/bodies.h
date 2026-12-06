@@ -244,16 +244,14 @@ public:
 
   void setScale(double sx, double sy, double sz)
   {
-    m_scale[0] = sx;
-    m_scale[1] = sy;
-    m_scale[2] = sz;
+    m_scale.setValue(sx, sy, sz);
+    updateScaledData();
     updateInternalData();
   }
   void setPadding(double px, double py, double pz)
   {
-    m_padding[0] = px;
-    m_padding[1] = py;
-    m_padding[2] = pz;
+    m_padding.setValue(px, py, pz);
+    updateScaledData();
     updateInternalData();
   }
   tf2::Vector3 getScale() const { return m_scale; }
@@ -273,6 +271,7 @@ public:
 protected:
   void useDimensions(const shapes::Shape *shape) override;
   void updateInternalData() override;
+  void updateScaledData();
 
   bool isPointInsidePlanes(const tf2::Vector3 &point) const;
   unsigned int countVerticesBehindPlane(const Eigen::Vector4d &planeNormal) const;
@@ -289,6 +288,8 @@ protected:
   tf2::Vector3 m_center;
   tf2::Vector3 m_meshCenter;
   double       m_meshRadiusB;
+  tf2::Vector3 m_scaledCenter{0.0, 0.0, 0.0};
+  double       m_scaled_radiusB = 0.0;
 
   tf2::Vector3 m_boxOffset;
   Box          m_boundingBox;
