@@ -425,7 +425,7 @@ bool ConvexMesh::intersectsRay(const tf2::Vector3 &origin,
 
   std::vector<detail::intersc> ipts;
   bool result = false;
-  unsigned int nt = m_triangles.size() / 3;
+  unsigned int nt = m_scaledTriangles.size() / 3;
   for (unsigned int i = 0; i < nt; ++i)
   {
     const Eigen::Vector4d &plane = m_planes[i];
@@ -435,9 +435,9 @@ bool ConvexMesh::intersectsRay(const tf2::Vector3 &origin,
     double t = numer / denom;
     if (t > 0.0)
     {
-      int v1 = m_triangles[3*i+0];
-      int v2 = m_triangles[3*i+1];
-      int v3 = m_triangles[3*i+2];
+      int v1 = m_scaledTriangles[3*i+0];
+      int v2 = m_scaledTriangles[3*i+1];
+      int v3 = m_scaledTriangles[3*i+2];
       const tf2::Vector3 &a = m_scaledVertices[v1];
       const tf2::Vector3 &b = m_scaledVertices[v2];
       const tf2::Vector3 &c = m_scaledVertices[v3];
@@ -589,29 +589,98 @@ void ConvexMesh::useDimensions(const shapes::Shape *shape)
   delete[] vertices;
   updateScaledData();
 }
+void ConvexMesh::setScaleAndPadding(const tf2::Vector3 &scale, const tf2::Vector3 &padding)
+{
+  m_scale = scale;
+  m_padding = padding;
+  updateScaledData();
+  updateInternalData();
+}
+
+namespace
+{
+bool buildConvexHull(const std::vector<btVector3> &pts,
+                     std::vector<tf2::Vector3> &verts,
+                     std::vector<unsigned int> &tris)
+{
+  HullDesc hd(QF_TRIANGLES, static_cast<unsigned int>(pts.size()), pts.data());
+  hd.mMaxVertices = std::max<unsigned int>(hd.mMaxVertices, static_cast<unsigned int>(pts.size()));
+  hd.mMaxFaces    = std::max<unsigned int>(hd.mMaxFaces, static_cast<unsigned int>(2 * pts.size()));
+
+  HullResult hr;
+  HullLibrary hl;
+  const bool ok = (hl.CreateConvexHull(hd, hr) == QE_OK) && hr.mNumFaces > 0;
+  if (ok)
+  {
+    verts.clear();
+    verts.reserve(hr.m_OutputVertices.size());
+    for (int j = 0; j < hr.m_OutputVertices.size(); ++j)
+      verts.emplace_back(hr.m_OutputVertices[j][0], hr.m_OutputVertices[j][1], hr.m_OutputVertices[j][2]);
+
+    tris.clear();
+    tris.reserve(3 * hr.mNumFaces);
+    for (unsigned int j = 0; j < 3 * hr.mNumFaces; ++j)
+      tris.push_back(hr.m_Indices[j]);
+  }
+  hl.ReleaseResult(hr);
+  return ok;
+}
+}  // namespace
+
 void ConvexMesh::updateScaledData()
 {
   const tf2::Vector3 &b = m_boxOffset;
   const tf2::Vector3 &s = m_scale;
+
+  if (m_padding.x() < 0.0 || m_padding.y() < 0.0 || m_padding.z() < 0.0)
+  {
+    std::cerr << "[ConvexMesh] Negative convex padding is not supported, clamping to 0." << std::endl;
+    m_padding.setValue(std::max(0.0, m_padding.x()), std::max(0.0, m_padding.y()), std::max(0.0, m_padding.z()));
+  }
   const tf2::Vector3 &p = m_padding;
 
-  m_scaledVertices.resize(m_vertices.size());
+  std::vector<tf2::Vector3> scaled(m_vertices.size());
   for (size_t i = 0; i < m_vertices.size(); i++)
   {
     tf2::Vector3 r = m_vertices[i] - b;
-    m_scaledVertices[i] = b + tf2::Vector3(r.x() * s.x(), r.y() * s.y(), r.z() * s.z());
+    scaled[i] = b + tf2::Vector3(r.x() * s.x(), r.y() * s.y(), r.z() * s.z());
   }
-  tf2::Vector3 rc = m_meshCenter - b;
-  m_scaledCenter = b + tf2::Vector3(rc.x() * s.x(), rc.y() * s.y(), rc.z() * s.z());
-  const tf2::Vector3 &c = m_scaledCenter;
 
-  const size_t nt = m_triangles.size() / 3;
+  bool padded = false;
+  if (p.x() > 0.0 || p.y() > 0.0 || p.z() > 0.0)
+  {
+    std::vector<btVector3> pts;
+    pts.reserve(8 * scaled.size());
+    for (const auto &v : scaled)
+      for (double sx : {-1.0, 1.0})
+        for (double sy : {-1.0, 1.0})
+          for (double sz : {-1.0, 1.0})
+            pts.emplace_back(v.x() + sx * p.x(), v.y() + sy * p.y(), v.z() + sz * p.z());
+
+    padded = buildConvexHull(pts, m_scaledVertices, m_scaledTriangles);
+    if (!padded)
+      std::cerr << "[ConvexMesh] Unable to compute padded convex hull, using it without padding." << std::endl;
+  }
+  if (!padded)
+  {
+    m_scaledVertices = std::move(scaled);
+    m_scaledTriangles = m_triangles;
+  }
+
+  tf2::Vector3 c(0.0, 0.0, 0.0);
+  for (const auto &v : m_scaledVertices)
+    c += v;
+  if (!m_scaledVertices.empty())
+    c /= static_cast<double>(m_scaledVertices.size());
+  m_scaledCenter = c;
+
+  const size_t nt = m_scaledTriangles.size() / 3;
   m_planes.resize(nt);
   for (size_t i = 0; i < nt; i++)
   {
-    const tf2::Vector3 &v0 = m_scaledVertices[m_triangles[3*i]];
-    const tf2::Vector3 &v1 = m_scaledVertices[m_triangles[3*i + 1]];
-    const tf2::Vector3 &v2 = m_scaledVertices[m_triangles[3*i + 2]];
+    const tf2::Vector3 &v0 = m_scaledVertices[m_scaledTriangles[3*i]];
+    const tf2::Vector3 &v1 = m_scaledVertices[m_scaledTriangles[3*i + 1]];
+    const tf2::Vector3 &v2 = m_scaledVertices[m_scaledTriangles[3*i + 2]];
 
     tf2::Vector3 n = (v1 - v0).cross(v2 - v0);
     double len = n.length();
@@ -621,12 +690,9 @@ void ConvexMesh::updateScaledData()
       continue;
     }
     n /= len;
-    if (n.dot(c - v0) > 0.0) 
-    {
+    if (n.dot(c - v0) > 0.0)
       n = -n;
-    }
-    double d = -n.dot(v0) - (std::fabs(n.x()) * p.x() + std::fabs(n.y()) * p.y() + std::fabs(n.z()) * p.z());
-    m_planes[i] << n.x(), n.y(), n.z(),d;
+    m_planes[i] << n.x(), n.y(), n.z(), -n.dot(v0);
   }
 
   m_boundingBox.setScale(s.x(), s.y(), s.z());
@@ -634,10 +700,8 @@ void ConvexMesh::updateScaledData()
 
   double r2 = 0.0;
   for (const auto &v : m_scaledVertices)
-  {
     r2 = std::max(r2, (v - c).length2());
-  }
-  m_scaled_radiusB = std::sqrt(r2) + p.length();
+  m_scaled_radiusB = std::sqrt(r2);
 }
 void ConvexMesh::updateInternalData()
 {
