@@ -454,24 +454,21 @@ protected:
             }
             case shapes::MESH:
             {
-              // For a mesh, apply custom scale/padding if provided
               auto mesh_body = dynamic_cast<bodies::ConvexMesh*>(sl.body);
               if (mesh_body)
               {
                 if (linfo.convex_scale.size() == 3 && linfo.convex_padding.size() == 3)
                 {
-                  mesh_body->setScale(linfo.convex_scale[0],
-                      linfo.convex_scale[1],
-                      linfo.convex_scale[2]);
-                  mesh_body->setPadding(linfo.convex_padding[0],
-                      linfo.convex_padding[1],
-                      linfo.convex_padding[2]);
+                  mesh_body->setScaleAndPadding(
+                      tf2::Vector3(linfo.convex_scale[0], linfo.convex_scale[1], linfo.convex_scale[2]),
+                      tf2::Vector3(linfo.convex_padding[0], linfo.convex_padding[1], linfo.convex_padding[2]));
                 }
                 else
                 {
                   // fallback to uniform scale/padding
-                  mesh_body->setScale(linfo.scale, linfo.scale, linfo.scale);
-                  mesh_body->setPadding(linfo.padding, linfo.padding, linfo.padding);
+                  mesh_body->setScaleAndPadding(
+                      tf2::Vector3(linfo.scale, linfo.scale, linfo.scale),
+                      tf2::Vector3(linfo.padding, linfo.padding, linfo.padding));
                 }
               }
               break;
