@@ -242,19 +242,14 @@ public:
   ConvexMesh(const shapes::Shape *shape);
   ~ConvexMesh() override = default;
 
+  void setScaleAndPadding(const tf2::Vector3 &scale, const tf2::Vector3 &padding);
   void setScale(double sx, double sy, double sz)
   {
-    m_scale[0] = sx;
-    m_scale[1] = sy;
-    m_scale[2] = sz;
-    updateInternalData();
+    setScaleAndPadding(tf2::Vector3(sx, sy, sz), m_padding);
   }
   void setPadding(double px, double py, double pz)
   {
-    m_padding[0] = px;
-    m_padding[1] = py;
-    m_padding[2] = pz;
-    updateInternalData();
+    setScaleAndPadding(m_scale, tf2::Vector3(px, py, pz));
   }
   tf2::Vector3 getScale() const { return m_scale; }
   tf2::Vector3 getPadding() const { return m_padding; }
@@ -267,20 +262,22 @@ public:
   double computeVolume() const override;
   void computeBoundingSphere(BoundingSphere &sphere) const override;
 
-  const std::vector<unsigned int> &getTriangles() const { return m_triangles; }
+  const std::vector<unsigned int> &getTriangles() const { return m_scaledTriangles; }
   const std::vector<tf2::Vector3> &getScaledVertices() const { return m_scaledVertices; }
 
 protected:
   void useDimensions(const shapes::Shape *shape) override;
   void updateInternalData() override;
+  void updateScaledData();
 
   bool isPointInsidePlanes(const tf2::Vector3 &point) const;
   unsigned int countVerticesBehindPlane(const Eigen::Vector4d &planeNormal) const;
 
-  std::vector<Eigen::Vector4d> m_planes;
-  std::vector<tf2::Vector3>    m_vertices;
-  std::vector<tf2::Vector3>    m_scaledVertices;
-  std::vector<unsigned int>    m_triangles;
+  std::vector<Eigen::Vector4d> m_planes;           // one per m_scaledTriangles face
+  std::vector<tf2::Vector3>    m_vertices;         // original hull
+  std::vector<unsigned int>    m_triangles;        // original hull faces (indices into m_vertices)
+  std::vector<tf2::Vector3>    m_scaledVertices;   // scaled + padded hull
+  std::vector<unsigned int>    m_scaledTriangles;  // scaled + padded hull faces (indices into m_scaledVertices)
   tf2::Transform               m_iPose;
 
   tf2::Vector3 m_scale{1.0, 1.0, 1.0};
@@ -289,6 +286,8 @@ protected:
   tf2::Vector3 m_center;
   tf2::Vector3 m_meshCenter;
   double       m_meshRadiusB;
+  tf2::Vector3 m_scaledCenter{0.0, 0.0, 0.0};
+  double       m_scaled_radiusB = 0.0;
 
   tf2::Vector3 m_boxOffset;
   Box          m_boundingBox;
